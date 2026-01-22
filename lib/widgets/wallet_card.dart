@@ -11,7 +11,7 @@ class WalletCard extends StatelessWidget {
     final darker = Color.lerp(card.brandColor, Colors.black, 0.35) ?? card.brandColor;
 
     return Container(
-      height: 190,
+      height: 200,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: LinearGradient(
