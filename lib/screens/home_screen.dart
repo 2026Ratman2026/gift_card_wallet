@@ -17,32 +17,93 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   late final List<GiftCard> _cards;
 
-  // We keep a key so we can tell the stage to focus a newly added card.
+  // We keep a key so we can tell the stage to focus a newly added/edited card.
   final GlobalKey<_WalletAnimatedStageState> _stageKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
-    _cards = List<GiftCard>.from(sampleCards); // start with your templates
+    _cards = List<GiftCard>.from(sampleCards);
   }
 
   Future<void> _openAddCard() async {
     final card = await showModalBottomSheet<GiftCard>(
       context: context,
       isScrollControlled: true,
-      showDragHandle: false,
       backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (_) => const AddCardSheet(),
     );
 
     if (card == null) return;
 
+    // Prevent duplicates by card number (since it's your ID)
+    final exists = _cards.any((c) => c.cardNumber == card.cardNumber);
+    if (exists) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('A card with that number already exists.')),
+      );
+      return;
+    }
+
     setState(() {
       _cards.insert(0, card);
     });
 
     // Focus the newly added card.
-    _stageKey.currentState?.focusIndex(0);
+    _stageKey.currentState?.focusCardNumber(card.cardNumber);
+  }
+
+  Future<void> _editCard(GiftCard existing) async {
+    final updated = await showModalBottomSheet<GiftCard>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (_) => AddCardSheet(existingCard: existing),
+    );
+
+    if (updated == null) return;
+
+    setState(() {
+      final idx = _cards.indexWhere((c) => c.cardNumber == existing.cardNumber);
+      if (idx != -1) {
+        _cards[idx] = updated;
+      }
+    });
+
+    // Keep focus on the edited card after saving.
+    _stageKey.currentState?.focusCardNumber(existing.cardNumber);
+  }
+
+  Future<void> _deleteCard(GiftCard card) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          title: const Text('Delete card?'),
+          content: const Text('This will remove the card from your wallet.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Delete'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirm != true) return;
+
+    setState(() {
+      _cards.removeWhere((c) => c.cardNumber == card.cardNumber);
+    });
+
+    // Collapse focus if we deleted the focused card.
+    _stageKey.currentState?.collapseIfFocusedCard(card.cardNumber);
   }
 
   @override
@@ -53,6 +114,8 @@ class _HomeScreenState extends State<HomeScreen> {
         child: _WalletAnimatedStage(
           key: _stageKey,
           cards: _cards,
+          onEditCard: _editCard,
+          onDeleteCard: _deleteCard,
         ),
       ),
     );
@@ -69,18 +132,22 @@ class _HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    // Adjust these if you tweak your dark theme later
-    const pillBackground = Color(0xFFE5E5EA); // iOS-style light grey
-    const iconColor = Color(0xFF1C1C1E); // dark grey / near-black
+    const pillBackground = Color(0xFFE5E5EA); // light grey
+    const iconColor = Color(0xFF1C1C1E); // dark grey
 
     return AppBar(
-      title: const Text('My Gift Cards'),
+      title: const Text(
+      'Gift Cards',
+      style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 0.5, fontSize: 28),
+),
       actions: [
         Padding(
           padding: const EdgeInsets.only(right: 12),
-          child: _PillAddButton(onTap: onAdd),
+          child: _PillAddButton(
+            onTap: onAdd,
+            pillBackground: pillBackground,
+            iconColor: iconColor,
+          ),
         ),
       ],
     );
@@ -89,8 +156,14 @@ class _HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
 
 class _PillAddButton extends StatefulWidget {
   final VoidCallback onTap;
+  final Color pillBackground;
+  final Color iconColor;
 
-  const _PillAddButton({required this.onTap});
+  const _PillAddButton({
+    required this.onTap,
+    required this.pillBackground,
+    required this.iconColor,
+  });
 
   @override
   State<_PillAddButton> createState() => _PillAddButtonState();
@@ -99,12 +172,10 @@ class _PillAddButton extends StatefulWidget {
 class _PillAddButtonState extends State<_PillAddButton> {
   bool _pressed = false;
 
-  static const _pillColor = Color(0xFFE5E5EA);
-  static const _pillColorPressed = Color(0xFFD1D1D6); // slightly darker
-  static const _iconColor = Color(0xFF1C1C1E);
-
   @override
   Widget build(BuildContext context) {
+    final pressedColor = Color.lerp(widget.pillBackground, Colors.black, 0.08) ?? widget.pillBackground;
+
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onTapDown: (_) => setState(() => _pressed = true),
@@ -112,7 +183,7 @@ class _PillAddButtonState extends State<_PillAddButton> {
       onTapCancel: () => setState(() => _pressed = false),
       onTap: widget.onTap,
       child: AnimatedScale(
-        scale: _pressed ? 0.96 : 1.0,
+        scale: _pressed ? 0.98 : 1.0,
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutCubic,
         child: AnimatedContainer(
@@ -121,14 +192,10 @@ class _PillAddButtonState extends State<_PillAddButton> {
           height: 34,
           padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
-            color: _pressed ? _pillColorPressed : _pillColor,
+            color: _pressed ? pressedColor : widget.pillBackground,
             borderRadius: BorderRadius.circular(999),
           ),
-          child: const Icon(
-            Icons.add,
-            size: 20,
-            color: _iconColor,
-          ),
+          child: Icon(Icons.add, size: 20, color: widget.iconColor),
         ),
       ),
     );
@@ -137,8 +204,15 @@ class _PillAddButtonState extends State<_PillAddButton> {
 
 class _WalletAnimatedStage extends StatefulWidget {
   final List<GiftCard> cards;
+  final Future<void> Function(GiftCard card) onEditCard;
+  final Future<void> Function(GiftCard card) onDeleteCard;
 
-  const _WalletAnimatedStage({super.key, required this.cards});
+  const _WalletAnimatedStage({
+    super.key,
+    required this.cards,
+    required this.onEditCard,
+    required this.onDeleteCard,
+  });
 
   @override
   State<_WalletAnimatedStage> createState() => _WalletAnimatedStageState();
@@ -150,7 +224,28 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
 
   bool get _hasFocus => _focusedIndex != null;
 
-  // Allows parent to focus a card (used after adding a new card).
+  void focusCardNumber(String cardNumber) {
+    final idx = widget.cards.indexWhere((c) => c.cardNumber == cardNumber);
+    if (idx == -1) return;
+    setState(() {
+      _focusedIndex = idx;
+      _isFlipped = false;
+    });
+  }
+
+  void collapseIfFocusedCard(String cardNumber) {
+    final idx = widget.cards.indexWhere((c) => c.cardNumber == cardNumber);
+    if (idx == -1) return;
+    if (_focusedIndex == idx) {
+      _collapse();
+    } else {
+      // if indices shifted, keep focus in bounds
+      if (_focusedIndex != null && _focusedIndex! >= widget.cards.length) {
+        _collapse();
+      }
+    }
+  }
+
   void focusIndex(int index) {
     if (index < 0 || index >= widget.cards.length) return;
     setState(() {
@@ -242,6 +337,8 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
                           onTapInStack: () => focusIndex(i),
                           onTapFocused: _toggleFlip,
                           focusedScaleOthers: focusedScaleOthers,
+                          onEdit: widget.onEditCard,
+                          onDelete: widget.onDeleteCard,
                         ),
                     ],
                   ),
@@ -277,6 +374,9 @@ class _AnimatedCardSlot extends StatelessWidget {
 
   final double focusedScaleOthers;
 
+  final Future<void> Function(GiftCard card) onEdit;
+  final Future<void> Function(GiftCard card) onDelete;
+
   const _AnimatedCardSlot({
     required this.index,
     required this.card,
@@ -292,6 +392,8 @@ class _AnimatedCardSlot extends StatelessWidget {
     required this.onTapInStack,
     required this.onTapFocused,
     required this.focusedScaleOthers,
+    required this.onEdit,
+    required this.onDelete,
   });
 
   @override
@@ -311,7 +413,7 @@ class _AnimatedCardSlot extends StatelessWidget {
             ? 1.0
             : focusedScaleOthers;
 
-    // You said you prefer solid look: keep opacity constant.
+    // Keep opacity constant (solid look)
     const double opacity = 1.0;
 
     return AnimatedPositioned(
@@ -341,7 +443,11 @@ class _AnimatedCardSlot extends StatelessWidget {
                 ? FlipCard(
                     isFlipped: isFlipped,
                     front: WalletCard(card: card),
-                    back: WalletCardBack(card: card),
+                    back: WalletCardBack(
+                      card: card,
+                      onEdit: () => onEdit(card),
+                      onDelete: () => onDelete(card),
+                    ),
                   )
                 : WalletCard(card: card),
           ),
@@ -374,7 +480,6 @@ class _ScrimGestureLayer extends StatelessWidget {
       onTap: onTap,
       onVerticalDragUpdate: (d) {
         dyTotal += d.delta.dy;
-        // Dismiss on swipe up or down once it passes threshold.
         if (dyTotal.abs() > 28) {
           onSwipeDismiss();
           dyTotal = 0;

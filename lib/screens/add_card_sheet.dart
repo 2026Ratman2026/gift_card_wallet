@@ -7,7 +7,13 @@ import '../models/gift_card.dart';
 import '../widgets/wallet_card.dart';
 
 class AddCardSheet extends StatefulWidget {
-  const AddCardSheet({super.key});
+  /// If provided, the sheet will open in "edit" mode and prefill all fields.
+  final GiftCard? existingCard;
+
+  const AddCardSheet({
+    super.key,
+    this.existingCard,
+  });
 
   @override
   State<AddCardSheet> createState() => _AddCardSheetState();
@@ -32,6 +38,17 @@ class _AddCardSheetState extends State<AddCardSheet> {
   @override
   void initState() {
     super.initState();
+
+    // Prefill if editing
+    final existing = widget.existingCard;
+    if (existing != null) {
+      _brandCtrl.text = existing.brandName;
+      _numberCtrl.text = existing.cardNumber;
+      _balanceCtrl.text = existing.balance.toStringAsFixed(2);
+      _logoUrlCtrl.text = (existing.logoUrl ?? '');
+      _detectedColor = existing.brandColor;
+      _lastLogoUrl = _logoUrlCtrl.text.trim();
+    }
 
     // Debounced colour detection as the logo URL changes
     _logoUrlCtrl.addListener(() {
@@ -75,7 +92,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
     if (url.isEmpty) {
       if (!mounted) return;
       setState(() {
-        _detectedColor = null;
+        _detectedColor = widget.existingCard?.brandColor; // keep existing in edit mode
         _detectingColor = false;
         _lastLogoUrl = '';
       });
@@ -114,10 +131,9 @@ class _AddCardSheetState extends State<AddCardSheet> {
         _detectingColor = false;
       });
     } catch (_) {
-      // If image fails to load or decode, fall back to neutral (no chaos)
       if (!mounted) return;
       setState(() {
-        _detectedColor = null;
+        _detectedColor = widget.existingCard?.brandColor;
         _detectingColor = false;
       });
     }
@@ -134,6 +150,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
       cardNumber: numberRaw.isEmpty ? '•••• •••• •••• ••••' : _normalizedNumber(numberRaw),
       balance: double.tryParse(balanceRaw) ?? 0,
       logoUrl: logoUrl.isEmpty ? null : logoUrl,
+      // Preview stays neutral until a logo colour is detected (or existing colour in edit mode)
       brandColor: color,
     );
   }
@@ -146,14 +163,16 @@ class _AddCardSheetState extends State<AddCardSheet> {
     final balance = double.parse(_balanceCtrl.text.trim());
     final logoUrl = _logoUrlCtrl.text.trim();
 
+    // IMPORTANT: cardNumber is your "ID" in MVP, so in edit mode we keep it locked (readOnly).
+    // We still use whatever is in the controller (it will match the original).
     Navigator.of(context).pop(
       GiftCard(
         brandName: brand,
         cardNumber: number,
         balance: balance,
         logoUrl: logoUrl.isEmpty ? null : logoUrl,
-        // Neutral until we have a detected colour; once detected, we use it.
-        brandColor: _detectedColor ?? _neutralPreview,
+        // Save detected colour if available; otherwise keep neutral (or existing colour when editing).
+        brandColor: _detectedColor ?? widget.existingCard?.brandColor ?? _neutralPreview,
       ),
     );
   }
@@ -161,6 +180,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final isEdit = widget.existingCard != null;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -184,9 +204,9 @@ class _AddCardSheetState extends State<AddCardSheet> {
 
                 const SizedBox(height: 12),
 
-                const Text(
-                  'Add to Wallet',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                Text(
+                  isEdit ? 'Edit card' : 'Add to Wallet',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                 ),
 
                 const SizedBox(height: 16),
@@ -200,7 +220,9 @@ class _AddCardSheetState extends State<AddCardSheet> {
                     _logoUrlCtrl,
                   ]),
                   builder: (_, __) {
-                    final target = _detectedColor ?? _neutralPreview;
+                    // Keep neutral while typing; only change when detected (or existing colour in edit mode)
+                    final target =
+                        _detectedColor ?? (isEdit ? (widget.existingCard?.brandColor ?? _neutralPreview) : _neutralPreview);
 
                     return TweenAnimationBuilder<Color?>(
                       tween: ColorTween(end: target),
@@ -250,6 +272,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
                         controller: _numberCtrl,
                         keyboardType: TextInputType.number,
                         textInputAction: TextInputAction.next,
+                        readOnly: isEdit, // lock ID in edit mode
                         validator: (v) {
                           final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
                           if (digits.length < 4) return 'Enter at least 4 digits';
@@ -291,7 +314,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
                   width: double.infinity,
                   child: ElevatedButton(
                     onPressed: _submit,
-                    child: const Text('Add to Wallet'),
+                    child: Text(isEdit ? 'Save changes' : 'Add to Wallet'),
                   ),
                 ),
               ],
@@ -309,6 +332,7 @@ class _Field extends StatelessWidget {
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
   final String? Function(String?)? validator;
+  final bool readOnly;
 
   const _Field({
     required this.label,
@@ -316,12 +340,14 @@ class _Field extends StatelessWidget {
     this.keyboardType,
     this.textInputAction,
     this.validator,
+    this.readOnly = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return TextFormField(
       controller: controller,
+      readOnly: readOnly,
       keyboardType: keyboardType,
       textInputAction: textInputAction,
       validator: validator,
