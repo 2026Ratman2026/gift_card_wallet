@@ -5,33 +5,214 @@ import '../models/gift_card.dart';
 import '../widgets/flip_card.dart';
 import '../widgets/wallet_card.dart';
 import '../widgets/wallet_card_back.dart';
+import 'add_card_sheet.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
   @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  late final List<GiftCard> _cards;
+
+  // We keep a key so we can tell the stage to focus a newly added/edited card.
+  final GlobalKey<_WalletAnimatedStageState> _stageKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    _cards = List<GiftCard>.from(sampleCards);
+  }
+
+  Future<void> _openAddCard() async {
+    final card = await showModalBottomSheet<GiftCard>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (_) => const AddCardSheet(),
+    );
+
+    if (card == null) return;
+
+    // Prevent duplicates by card number (since it's your ID)
+    final exists = _cards.any((c) => c.cardNumber == card.cardNumber);
+    if (exists) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('A card with that number already exists.')),
+      );
+      return;
+    }
+
+    setState(() {
+      _cards.insert(0, card);
+    });
+
+    // Focus the newly added card.
+    _stageKey.currentState?.focusCardNumber(card.cardNumber);
+  }
+
+  Future<void> _editCard(GiftCard existing) async {
+    final updated = await showModalBottomSheet<GiftCard>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (_) => AddCardSheet(existingCard: existing),
+    );
+
+    if (updated == null) return;
+
+    setState(() {
+      final idx = _cards.indexWhere((c) => c.cardNumber == existing.cardNumber);
+      if (idx != -1) {
+        _cards[idx] = updated;
+      }
+    });
+
+    // Keep focus on the edited card after saving.
+    _stageKey.currentState?.focusCardNumber(existing.cardNumber);
+  }
+
+  Future<void> _deleteCard(GiftCard card) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          title: const Text('Delete card?'),
+          content: const Text('This will remove the card from your wallet.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('Delete'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirm != true) return;
+
+    setState(() {
+      _cards.removeWhere((c) => c.cardNumber == card.cardNumber);
+    });
+
+    // Collapse focus if we deleted the focused card.
+    _stageKey.currentState?.collapseIfFocusedCard(card.cardNumber);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      appBar: _HomeAppBar(),
-      body: SafeArea(child: _WalletAnimatedStage()),
+    return Scaffold(
+      appBar: _HomeAppBar(onAdd: _openAddCard),
+      body: SafeArea(
+        child: _WalletAnimatedStage(
+          key: _stageKey,
+          cards: _cards,
+          onEditCard: _editCard,
+          onDeleteCard: _deleteCard,
+        ),
+      ),
     );
   }
 }
 
 class _HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
-  const _HomeAppBar();
+  const _HomeAppBar({required this.onAdd});
+
+  final VoidCallback onAdd;
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 
   @override
   Widget build(BuildContext context) {
-    return AppBar(title: const Text('My Gift Cards'));
+    const pillBackground = Color(0xFFE5E5EA); // light grey
+    const iconColor = Color(0xFF1C1C1E); // dark grey
+
+    return AppBar(
+      title: const Text(
+      'Gift Cards',
+      style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 0.5, fontSize: 28),
+),
+      actions: [
+        Padding(
+          padding: const EdgeInsets.only(right: 12),
+          child: _PillAddButton(
+            onTap: onAdd,
+            pillBackground: pillBackground,
+            iconColor: iconColor,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PillAddButton extends StatefulWidget {
+  final VoidCallback onTap;
+  final Color pillBackground;
+  final Color iconColor;
+
+  const _PillAddButton({
+    required this.onTap,
+    required this.pillBackground,
+    required this.iconColor,
+  });
+
+  @override
+  State<_PillAddButton> createState() => _PillAddButtonState();
+}
+
+class _PillAddButtonState extends State<_PillAddButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final pressedColor = Color.lerp(widget.pillBackground, Colors.black, 0.08) ?? widget.pillBackground;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _pressed ? 0.98 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: _pressed ? pressedColor : widget.pillBackground,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Icon(Icons.add, size: 20, color: widget.iconColor),
+        ),
+      ),
+    );
   }
 }
 
 class _WalletAnimatedStage extends StatefulWidget {
-  const _WalletAnimatedStage();
+  final List<GiftCard> cards;
+  final Future<void> Function(GiftCard card) onEditCard;
+  final Future<void> Function(GiftCard card) onDeleteCard;
+
+  const _WalletAnimatedStage({
+    super.key,
+    required this.cards,
+    required this.onEditCard,
+    required this.onDeleteCard,
+  });
 
   @override
   State<_WalletAnimatedStage> createState() => _WalletAnimatedStageState();
@@ -43,7 +224,30 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
 
   bool get _hasFocus => _focusedIndex != null;
 
-  void _focus(int index) {
+  void focusCardNumber(String cardNumber) {
+    final idx = widget.cards.indexWhere((c) => c.cardNumber == cardNumber);
+    if (idx == -1) return;
+    setState(() {
+      _focusedIndex = idx;
+      _isFlipped = false;
+    });
+  }
+
+  void collapseIfFocusedCard(String cardNumber) {
+    final idx = widget.cards.indexWhere((c) => c.cardNumber == cardNumber);
+    if (idx == -1) return;
+    if (_focusedIndex == idx) {
+      _collapse();
+    } else {
+      // if indices shifted, keep focus in bounds
+      if (_focusedIndex != null && _focusedIndex! >= widget.cards.length) {
+        _collapse();
+      }
+    }
+  }
+
+  void focusIndex(int index) {
+    if (index < 0 || index >= widget.cards.length) return;
     setState(() {
       _focusedIndex = index;
       _isFlipped = false;
@@ -64,7 +268,7 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
 
   @override
   Widget build(BuildContext context) {
-    final cards = sampleCards;
+    final cards = widget.cards;
 
     return WillPopScope(
       onWillPop: () async {
@@ -76,69 +280,67 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // Tuning knobs (Apple-feel lives here)
+          // Motion tuning knobs
+          const motionDuration = Duration(milliseconds: 480);
+          const fadeDuration = Duration(milliseconds: 240);
+
           const cardHeight = 200.0;
           const stackOverlap = 44.0;
 
-          const focusedTop = 12.0; // where the focused card sits
+          const focusedTop = 12.0;
           const bottomPadding = 18.0;
-          const condensedGap = 14.0; // tight deck spacing at bottom
+          const condensedGap = 14.0;
           const focusedScaleOthers = 0.965;
 
-          final width = constraints.maxWidth;
           final height = constraints.maxHeight;
 
-          // Where to anchor the condensed deck.
-          // Place it near the bottom so it feels like Wallet.
-          final condensedStartTop =
-              height - bottomPadding - cardHeight - ((cards.length - 2).clamp(0, 999) * condensedGap);
-
-          // We need enough stage height so nothing clips.
-          final stageHeight = height;
+          final condensedStartTop = height -
+              bottomPadding -
+              cardHeight -
+              ((cards.length - 2).clamp(0, 999) * condensedGap);
 
           return Stack(
             children: [
-              // Scrim (animates in/out)
+              // Scrim (tap/swipe up/down to dismiss)
               IgnorePointer(
                 ignoring: !_hasFocus,
                 child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 220),
+                  duration: fadeDuration,
                   curve: Curves.easeOutCubic,
                   opacity: _hasFocus ? 1.0 : 0.0,
                   child: _ScrimGestureLayer(
                     onTap: _collapse,
-                    onSwipeDown: _collapse,
+                    onSwipeDismiss: _collapse,
                   ),
                 ),
               ),
 
-              // Cards (single animated stack)
               Positioned.fill(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: SizedBox(
-                    width: width,
-                    height: stageHeight,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        for (int i = 0; i < cards.length; i++)
-                          _AnimatedCardSlot(
-                            index: i,
-                            card: cards[i],
-                            cardHeight: cardHeight,
-                            stackOverlap: stackOverlap,
-                            focusedTop: focusedTop,
-                            condensedStartTop: condensedStartTop,
-                            condensedGap: condensedGap,
-                            focusedIndex: _focusedIndex,
-                            isFlipped: _hasFocus && _isFlipped && _focusedIndex == i,
-                            onTapInStack: () => _focus(i),
-                            onTapFocused: _toggleFlip,
-                            focusedScaleOthers: focusedScaleOthers,
-                          ),
-                      ],
-                    ),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      for (int i = 0; i < cards.length; i++)
+                        _AnimatedCardSlot(
+                          index: i,
+                          card: cards[i],
+                          cardHeight: cardHeight,
+                          stackOverlap: stackOverlap,
+                          focusedTop: focusedTop,
+                          condensedStartTop: condensedStartTop,
+                          condensedGap: condensedGap,
+                          focusedIndex: _focusedIndex,
+                          isFlipped: _hasFocus && _isFlipped && _focusedIndex == i,
+                          motionDuration: motionDuration,
+                          fadeDuration: fadeDuration,
+                          onTapInStack: () => focusIndex(i),
+                          onTapFocused: _toggleFlip,
+                          focusedScaleOthers: focusedScaleOthers,
+                          onEdit: widget.onEditCard,
+                          onDelete: widget.onDeleteCard,
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -164,10 +366,16 @@ class _AnimatedCardSlot extends StatelessWidget {
   final int? focusedIndex;
   final bool isFlipped;
 
+  final Duration motionDuration;
+  final Duration fadeDuration;
+
   final VoidCallback onTapInStack;
   final VoidCallback onTapFocused;
 
   final double focusedScaleOthers;
+
+  final Future<void> Function(GiftCard card) onEdit;
+  final Future<void> Function(GiftCard card) onDelete;
 
   const _AnimatedCardSlot({
     required this.index,
@@ -179,9 +387,13 @@ class _AnimatedCardSlot extends StatelessWidget {
     required this.condensedGap,
     required this.focusedIndex,
     required this.isFlipped,
+    required this.motionDuration,
+    required this.fadeDuration,
     required this.onTapInStack,
     required this.onTapFocused,
     required this.focusedScaleOthers,
+    required this.onEdit,
+    required this.onDelete,
   });
 
   @override
@@ -189,100 +401,74 @@ class _AnimatedCardSlot extends StatelessWidget {
     final hasFocus = focusedIndex != null;
     final isFocusedCard = focusedIndex == index;
 
-    // Compute target top position
     final double top = !hasFocus
-        // Normal stack
         ? index * stackOverlap
-        // Focused mode
         : isFocusedCard
             ? focusedTop
             : condensedStartTop + _condensedOrder(index, focusedIndex!) * condensedGap;
 
-    // Visual treatment
     final double scale = !hasFocus
         ? 1.0
         : isFocusedCard
             ? 1.0
             : focusedScaleOthers;
 
-    final double opacity = !hasFocus
-        ? 1.0
-        : isFocusedCard
-            ? 1.0
-            : 0.92;
-
-    // Make sure focused card is above others
-    final int z = !hasFocus
-        ? index
-        : isFocusedCard
-            ? 999
-            : 10 + _condensedOrder(index, focusedIndex!);
+    // Keep opacity constant (solid look)
+    const double opacity = 1.0;
 
     return AnimatedPositioned(
-      duration: const Duration(milliseconds: 480),
+      duration: motionDuration,
       curve: Curves.easeOutCubic,
       top: top,
       left: 0,
       right: 0,
       child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 220),
+        duration: fadeDuration,
         curve: Curves.easeOutCubic,
         opacity: opacity,
         child: AnimatedScale(
-          duration: const Duration(milliseconds: 320),
+          duration: motionDuration,
           curve: Curves.easeOutCubic,
           scale: scale,
-          child: _Z(
-            z: z,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                if (!hasFocus) {
-                  onTapInStack();
-                } else if (isFocusedCard) {
-                  onTapFocused();
-                }
-              },
-              child: isFocusedCard
-                  ? FlipCard(
-                      isFlipped: isFlipped,
-                      front: WalletCard(card: card),
-                      back: WalletCardBack(card: card),
-                    )
-                  : WalletCard(card: card),
-            ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (!hasFocus) {
+                onTapInStack();
+              } else if (isFocusedCard) {
+                onTapFocused();
+              }
+            },
+            child: isFocusedCard
+                ? FlipCard(
+                    isFlipped: isFlipped,
+                    front: WalletCard(card: card),
+                    back: WalletCardBack(
+                      card: card,
+                      onEdit: () => onEdit(card),
+                      onDelete: () => onDelete(card),
+                    ),
+                  )
+                : WalletCard(card: card),
           ),
         ),
       ),
     );
   }
 
-  // Determines where a non-focused card goes in the condensed deck
-  // (keeps order stable and avoids gaps).
   int _condensedOrder(int i, int focused) {
-    if (i < focused) return i; // cards above focused keep order
-    return i - 1; // cards below focused shift up by one slot
+    if (i < focused) return i;
+    return i - 1;
   }
-}
-
-/// Simple z-order helper: places higher z widgets later in the tree.
-class _Z extends StatelessWidget {
-  final int z;
-  final Widget child;
-
-  const _Z({required this.z, required this.child});
-
-  @override
-  Widget build(BuildContext context) => child;
 }
 
 class _ScrimGestureLayer extends StatelessWidget {
   final VoidCallback onTap;
-  final VoidCallback onSwipeDown;
+  final VoidCallback onSwipeDismiss;
 
   const _ScrimGestureLayer({
     required this.onTap,
-    required this.onSwipeDown,
+    required this.onSwipeDismiss,
   });
 
   @override
@@ -293,14 +479,12 @@ class _ScrimGestureLayer extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       onVerticalDragUpdate: (d) {
-      dyTotal += d.delta.dy;
-
-      // Dismiss if user drags far enough in either direction.
-      if (dyTotal.abs() > 28) {
-        onSwipeDown(); // treat swipe up/down the same: collapse
-        dyTotal = 0;
-      }
-    },
+        dyTotal += d.delta.dy;
+        if (dyTotal.abs() > 28) {
+          onSwipeDismiss();
+          dyTotal = 0;
+        }
+      },
       child: Container(
         color: Colors.black.withOpacity(0.28),
       ),
