@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 
+import '../data/local_store.dart';
 import '../data/sample_cards.dart';
 import '../models/gift_card.dart';
 import '../widgets/flip_card.dart';
 import '../widgets/wallet_card.dart';
 import '../widgets/wallet_card_back.dart';
 import 'add_card_sheet.dart';
+import '../data/brand_store.dart';
+
+const Color kAddActionBackground = Color(0xFFE5E5EA); // same as header pill
+const Color kAddActionForeground = Color(0xFF1C1C1E); // dark text/icon
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -15,7 +20,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late final List<GiftCard> _cards;
+  late List<GiftCard> _cards;
 
   // We keep a key so we can tell the stage to focus a newly added/edited card.
   final GlobalKey<_WalletAnimatedStageState> _stageKey = GlobalKey();
@@ -23,7 +28,16 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _cards = List<GiftCard>.from(sampleCards);
+    _cards = [];
+    _loadCards();
+  }
+
+  Future<void> _loadCards() async {
+    final saved = await LocalStore.loadCards();
+
+    setState(() {
+      _cards = saved.isNotEmpty ? saved : List<GiftCard>.from(sampleCards);
+    });
   }
 
   Future<void> _openAddCard() async {
@@ -36,7 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (card == null) return;
 
-    // Prevent duplicates by card number (since it's your ID)
+    // Prevent duplicates by card number (unique ID)
     final exists = _cards.any((c) => c.cardNumber == card.cardNumber);
     if (exists) {
       if (!mounted) return;
@@ -49,6 +63,9 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _cards.insert(0, card);
     });
+
+    await LocalStore.saveCards(_cards);
+    await BrandStore.upsertFromCard(card);
 
     // Focus the newly added card.
     _stageKey.currentState?.focusCardNumber(card.cardNumber);
@@ -70,6 +87,9 @@ class _HomeScreenState extends State<HomeScreen> {
         _cards[idx] = updated;
       }
     });
+
+    await LocalStore.saveCards(_cards);
+    await BrandStore.upsertFromCard(updated);
 
     // Keep focus on the edited card after saving.
     _stageKey.currentState?.focusCardNumber(existing.cardNumber);
@@ -102,6 +122,8 @@ class _HomeScreenState extends State<HomeScreen> {
       _cards.removeWhere((c) => c.cardNumber == card.cardNumber);
     });
 
+    await LocalStore.saveCards(_cards);
+
     // Collapse focus if we deleted the focused card.
     _stageKey.currentState?.collapseIfFocusedCard(card.cardNumber);
   }
@@ -111,12 +133,14 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar: _HomeAppBar(onAdd: _openAddCard),
       body: SafeArea(
-        child: _WalletAnimatedStage(
-          key: _stageKey,
-          cards: _cards,
-          onEditCard: _editCard,
-          onDeleteCard: _deleteCard,
-        ),
+        child: _cards.isEmpty
+            ? _EmptyWalletState(onAdd: _openAddCard)
+            : _WalletAnimatedStage(
+                key: _stageKey,
+                cards: _cards,
+                onEditCard: _editCard,
+                onDeleteCard: _deleteCard,
+              ),
       ),
     );
   }
@@ -132,14 +156,18 @@ class _HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    const pillBackground = Color(0xFFE5E5EA); // light grey
-    const iconColor = Color(0xFF1C1C1E); // dark grey
+    const pillBackground = kAddActionBackground;
+    const iconColor = kAddActionForeground;
 
     return AppBar(
       title: const Text(
-      'Gift Cards',
-      style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 0.5, fontSize: 28),
-),
+        'Gift Cards',
+        style: TextStyle(
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.5,
+          fontSize: 28,
+        ),
+      ),
       actions: [
         Padding(
           padding: const EdgeInsets.only(right: 12),
@@ -174,7 +202,8 @@ class _PillAddButtonState extends State<_PillAddButton> {
 
   @override
   Widget build(BuildContext context) {
-    final pressedColor = Color.lerp(widget.pillBackground, Colors.black, 0.08) ?? widget.pillBackground;
+    final pressedColor =
+        Color.lerp(widget.pillBackground, Colors.black, 0.08) ?? widget.pillBackground;
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -239,7 +268,6 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
     if (_focusedIndex == idx) {
       _collapse();
     } else {
-      // if indices shifted, keep focus in bounds
       if (_focusedIndex != null && _focusedIndex! >= widget.cards.length) {
         _collapse();
       }
@@ -280,7 +308,6 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // Motion tuning knobs
           const motionDuration = Duration(milliseconds: 480);
           const fadeDuration = Duration(milliseconds: 240);
 
@@ -301,7 +328,6 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
 
           return Stack(
             children: [
-              // Scrim (tap/swipe up/down to dismiss)
               IgnorePointer(
                 ignoring: !_hasFocus,
                 child: AnimatedOpacity(
@@ -314,7 +340,6 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
                   ),
                 ),
               ),
-
               Positioned.fill(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -413,7 +438,6 @@ class _AnimatedCardSlot extends StatelessWidget {
             ? 1.0
             : focusedScaleOthers;
 
-    // Keep opacity constant (solid look)
     const double opacity = 1.0;
 
     return AnimatedPositioned(
@@ -487,6 +511,74 @@ class _ScrimGestureLayer extends StatelessWidget {
       },
       child: Container(
         color: Colors.black.withOpacity(0.28),
+      ),
+    );
+  }
+}
+
+class _EmptyWalletState extends StatelessWidget {
+  final VoidCallback onAdd;
+
+  const _EmptyWalletState({required this.onAdd});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.credit_card,
+              size: 56,
+              color: Colors.white.withOpacity(0.35),
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              'No gift cards yet',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Add your first gift card to get started.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: Colors.white.withOpacity(0.6),
+              ),
+            ),
+            const SizedBox(height: 24),
+            GestureDetector(
+              onTap: onAdd,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                decoration: BoxDecoration(
+                  color: kAddActionBackground,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.add, size: 18, color: kAddActionForeground),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Add gift card',
+                      style: TextStyle(
+                        color: kAddActionForeground,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
