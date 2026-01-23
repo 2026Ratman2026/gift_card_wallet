@@ -9,6 +9,9 @@ import '../widgets/wallet_card_back.dart';
 import 'add_card_sheet.dart';
 import '../data/brand_store.dart';
 
+const Color kAddActionBackground = Color(0xFFE5E5EA); // same as header pill
+const Color kAddActionForeground = Color(0xFF1C1C1E); // dark text/icon
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -130,12 +133,14 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar: _HomeAppBar(onAdd: _openAddCard),
       body: SafeArea(
-        child: _WalletAnimatedStage(
-          key: _stageKey,
-          cards: _cards,
-          onEditCard: _editCard,
-          onDeleteCard: _deleteCard,
-        ),
+        child: _cards.isEmpty
+            ? _EmptyWalletState(onAdd: _openAddCard)
+            : _WalletAnimatedStage(
+                key: _stageKey,
+                cards: _cards,
+                onEditCard: _editCard,
+                onDeleteCard: _deleteCard,
+              ),
       ),
     );
   }
@@ -151,8 +156,8 @@ class _HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    const pillBackground = Color(0xFFE5E5EA); // light grey
-    const iconColor = Color(0xFF1C1C1E); // dark grey
+    const pillBackground = kAddActionBackground;
+    const iconColor = kAddActionForeground;
 
     return AppBar(
       title: const Text(
@@ -506,6 +511,74 @@ class _ScrimGestureLayer extends StatelessWidget {
       },
       child: Container(
         color: Colors.black.withOpacity(0.28),
+      ),
+    );
+  }
+}
+
+class _EmptyWalletState extends StatelessWidget {
+  final VoidCallback onAdd;
+
+  const _EmptyWalletState({required this.onAdd});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.credit_card,
+              size: 56,
+              color: Colors.white.withOpacity(0.35),
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              'No gift cards yet',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Add your first gift card to get started.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: Colors.white.withOpacity(0.6),
+              ),
+            ),
+            const SizedBox(height: 24),
+            GestureDetector(
+              onTap: onAdd,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                decoration: BoxDecoration(
+                  color: kAddActionBackground,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.add, size: 18, color: kAddActionForeground),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Add gift card',
+                      style: TextStyle(
+                        color: kAddActionForeground,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

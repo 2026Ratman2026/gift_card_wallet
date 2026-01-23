@@ -6,6 +6,10 @@ import 'package:palette_generator/palette_generator.dart';
 import '../data/brand_store.dart';
 import '../models/gift_card.dart';
 import '../widgets/wallet_card.dart';
+import 'package:flutter/services.dart';
+
+const Color kAddActionBackground = Color(0xFFE5E5EA);
+const Color kAddActionForeground = Color(0xFF1C1C1E);
 
 class AddCardSheet extends StatefulWidget {
   /// If provided, the sheet will open in "edit" mode and prefill all fields.
@@ -169,6 +173,13 @@ class _AddCardSheetState extends State<AddCardSheet> {
     final balance = double.parse(_balanceCtrl.text.trim());
     final logoUrl = _logoUrlCtrl.text.trim();
 
+    final isEdit = widget.existingCard != null;
+      if (isEdit) {
+        HapticFeedback.lightImpact();
+      } else {
+        HapticFeedback.mediumImpact(); // stronger “success” feel for adding
+      }
+
     Navigator.of(context).pop(
       GiftCard(
         id: widget.existingCard?.id, // keep stable id if editing
@@ -331,9 +342,11 @@ class _AddCardSheetState extends State<AddCardSheet> {
 
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _submit,
-                    child: Text(isEdit ? 'Save changes' : 'Add to Wallet'),
+                  child: _PrimaryPillButton(
+                    onTap: _submit,
+                    label: isEdit ? 'Save changes' : 'Add to Wallet',
+                    background: kAddActionBackground,
+                    foreground: kAddActionForeground,
                   ),
                 ),
               ],
@@ -450,6 +463,70 @@ class _Field extends StatelessWidget {
       decoration: InputDecoration(
         labelText: label,
         floatingLabelBehavior: FloatingLabelBehavior.always,
+      ),
+    );
+  }
+}
+
+class _PrimaryPillButton extends StatefulWidget {
+  final VoidCallback onTap;
+  final String label;
+  final Color background;
+  final Color foreground;
+
+  const _PrimaryPillButton({
+    required this.onTap,
+    required this.label,
+    required this.background,
+    required this.foreground,
+  });
+
+  @override
+  State<_PrimaryPillButton> createState() => _PrimaryPillButtonState();
+}
+
+class _PrimaryPillButtonState extends State<_PrimaryPillButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final pressedBg = Color.lerp(widget.background, Colors.black, 0.10) ?? widget.background;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        scale: _pressed ? 0.985 : 1.0,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+          height: 46,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: _pressed ? pressedBg : widget.background,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add, size: 18, color: widget.foreground),
+              const SizedBox(width: 8),
+              Text(
+                widget.label,
+                style: TextStyle(
+                  color: widget.foreground,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
