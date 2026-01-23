@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/local_store.dart';
 import '../data/sample_cards.dart';
 import '../models/gift_card.dart';
 import '../widgets/flip_card.dart';
@@ -15,7 +16,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late final List<GiftCard> _cards;
+  late List<GiftCard> _cards;
 
   // We keep a key so we can tell the stage to focus a newly added/edited card.
   final GlobalKey<_WalletAnimatedStageState> _stageKey = GlobalKey();
@@ -23,7 +24,16 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _cards = List<GiftCard>.from(sampleCards);
+    _cards = [];
+    _loadCards();
+  }
+
+  Future<void> _loadCards() async {
+    final saved = await LocalStore.loadCards();
+
+    setState(() {
+      _cards = saved.isNotEmpty ? saved : List<GiftCard>.from(sampleCards);
+    });
   }
 
   Future<void> _openAddCard() async {
@@ -36,7 +46,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (card == null) return;
 
-    // Prevent duplicates by card number (since it's your ID)
+    // Prevent duplicates by card number (unique ID)
     final exists = _cards.any((c) => c.cardNumber == card.cardNumber);
     if (exists) {
       if (!mounted) return;
@@ -49,6 +59,8 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _cards.insert(0, card);
     });
+
+    await LocalStore.saveCards(_cards);
 
     // Focus the newly added card.
     _stageKey.currentState?.focusCardNumber(card.cardNumber);
@@ -70,6 +82,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _cards[idx] = updated;
       }
     });
+
+    await LocalStore.saveCards(_cards);
 
     // Keep focus on the edited card after saving.
     _stageKey.currentState?.focusCardNumber(existing.cardNumber);
@@ -101,6 +115,8 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _cards.removeWhere((c) => c.cardNumber == card.cardNumber);
     });
+
+    await LocalStore.saveCards(_cards);
 
     // Collapse focus if we deleted the focused card.
     _stageKey.currentState?.collapseIfFocusedCard(card.cardNumber);
@@ -137,9 +153,13 @@ class _HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
 
     return AppBar(
       title: const Text(
-      'Gift Cards',
-      style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 0.5, fontSize: 28),
-),
+        'Gift Cards',
+        style: TextStyle(
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.5,
+          fontSize: 28,
+        ),
+      ),
       actions: [
         Padding(
           padding: const EdgeInsets.only(right: 12),
@@ -174,7 +194,8 @@ class _PillAddButtonState extends State<_PillAddButton> {
 
   @override
   Widget build(BuildContext context) {
-    final pressedColor = Color.lerp(widget.pillBackground, Colors.black, 0.08) ?? widget.pillBackground;
+    final pressedColor =
+        Color.lerp(widget.pillBackground, Colors.black, 0.08) ?? widget.pillBackground;
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -239,7 +260,6 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
     if (_focusedIndex == idx) {
       _collapse();
     } else {
-      // if indices shifted, keep focus in bounds
       if (_focusedIndex != null && _focusedIndex! >= widget.cards.length) {
         _collapse();
       }
@@ -280,7 +300,6 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // Motion tuning knobs
           const motionDuration = Duration(milliseconds: 480);
           const fadeDuration = Duration(milliseconds: 240);
 
@@ -301,7 +320,6 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
 
           return Stack(
             children: [
-              // Scrim (tap/swipe up/down to dismiss)
               IgnorePointer(
                 ignoring: !_hasFocus,
                 child: AnimatedOpacity(
@@ -314,7 +332,6 @@ class _WalletAnimatedStageState extends State<_WalletAnimatedStage> {
                   ),
                 ),
               ),
-
               Positioned.fill(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -413,7 +430,6 @@ class _AnimatedCardSlot extends StatelessWidget {
             ? 1.0
             : focusedScaleOthers;
 
-    // Keep opacity constant (solid look)
     const double opacity = 1.0;
 
     return AnimatedPositioned(
