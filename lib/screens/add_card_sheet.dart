@@ -1,5 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:palette_generator/palette_generator.dart';
+
 import '../models/gift_card.dart';
+import '../widgets/wallet_card.dart';
 
 class AddCardSheet extends StatefulWidget {
   const AddCardSheet({super.key});
@@ -16,8 +21,32 @@ class _AddCardSheetState extends State<AddCardSheet> {
   final _balanceCtrl = TextEditingController();
   final _logoUrlCtrl = TextEditingController();
 
+  // Logo colour detection state
+  static const Color _neutralPreview = Color(0xFF2C2C2E);
+  Color? _detectedColor;
+  bool _detectingColor = false;
+
+  Timer? _logoDebounce;
+  String _lastLogoUrl = '';
+
+  @override
+  void initState() {
+    super.initState();
+
+    // Debounced colour detection as the logo URL changes
+    _logoUrlCtrl.addListener(() {
+      final url = _logoUrlCtrl.text.trim();
+
+      _logoDebounce?.cancel();
+      _logoDebounce = Timer(const Duration(milliseconds: 450), () {
+        _maybeDetectLogoColor(url);
+      });
+    });
+  }
+
   @override
   void dispose() {
+    _logoDebounce?.cancel();
     _brandCtrl.dispose();
     _numberCtrl.dispose();
     _balanceCtrl.dispose();
@@ -25,16 +54,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
     super.dispose();
   }
 
-  Color _colorFromBrand(String brand) {
-    final cleaned = brand.trim();
-    if (cleaned.isEmpty) return Colors.blueGrey;
-    // Deterministic “nice” colour from name
-    final hash = cleaned.codeUnits.fold<int>(0, (a, b) => (a + b) % 9973);
-    return Colors.primaries[hash % Colors.primaries.length].shade600;
-  }
-
-  String _normalizeCardNumber(String raw) {
-    // keep digits only, then group into 4s for readability (optional)
+  String _normalizedNumber(String raw) {
     final digits = raw.replaceAll(RegExp(r'\D'), '');
     if (digits.isEmpty) return '';
     final buffer = StringBuffer();
@@ -45,24 +65,97 @@ class _AddCardSheetState extends State<AddCardSheet> {
     return buffer.toString();
   }
 
+  bool _looksLikeHttpUrl(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null && (uri.isScheme('http') || uri.isScheme('https'));
+  }
+
+  Future<void> _maybeDetectLogoColor(String url) async {
+    // If cleared, reset to neutral
+    if (url.isEmpty) {
+      if (!mounted) return;
+      setState(() {
+        _detectedColor = null;
+        _detectingColor = false;
+        _lastLogoUrl = '';
+      });
+      return;
+    }
+
+    // Avoid re-detecting same URL
+    if (url == _lastLogoUrl) return;
+
+    // Basic sanity check
+    if (!_looksLikeHttpUrl(url)) return;
+
+    if (!mounted) return;
+    setState(() {
+      _detectingColor = true;
+      _lastLogoUrl = url;
+    });
+
+    try {
+      final provider = NetworkImage(url);
+
+      final palette = await PaletteGenerator.fromImageProvider(
+        provider,
+        maximumColorCount: 16,
+      );
+
+      final color =
+          palette.dominantColor?.color ??
+          palette.vibrantColor?.color ??
+          palette.darkVibrantColor?.color ??
+          palette.lightVibrantColor?.color;
+
+      if (!mounted) return;
+      setState(() {
+        _detectedColor = color;
+        _detectingColor = false;
+      });
+    } catch (_) {
+      // If image fails to load or decode, fall back to neutral (no chaos)
+      if (!mounted) return;
+      setState(() {
+        _detectedColor = null;
+        _detectingColor = false;
+      });
+    }
+  }
+
+  GiftCard _previewCard(Color color) {
+    final brand = _brandCtrl.text.trim();
+    final numberRaw = _numberCtrl.text.trim();
+    final balanceRaw = _balanceCtrl.text.trim();
+    final logoUrl = _logoUrlCtrl.text.trim();
+
+    return GiftCard(
+      brandName: brand.isEmpty ? 'Brand name' : brand,
+      cardNumber: numberRaw.isEmpty ? '•••• •••• •••• ••••' : _normalizedNumber(numberRaw),
+      balance: double.tryParse(balanceRaw) ?? 0,
+      logoUrl: logoUrl.isEmpty ? null : logoUrl,
+      brandColor: color,
+    );
+  }
+
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
 
     final brand = _brandCtrl.text.trim();
-    final number = _normalizeCardNumber(_numberCtrl.text);
+    final number = _normalizedNumber(_numberCtrl.text.trim());
     final balance = double.parse(_balanceCtrl.text.trim());
     final logoUrl = _logoUrlCtrl.text.trim();
-    final color = _colorFromBrand(brand);
 
-    final card = GiftCard(
-      brandName: brand,
-      cardNumber: number,
-      balance: balance,
-      logoUrl: logoUrl.isEmpty ? null : logoUrl,
-      brandColor: color,
+    Navigator.of(context).pop(
+      GiftCard(
+        brandName: brand,
+        cardNumber: number,
+        balance: balance,
+        logoUrl: logoUrl.isEmpty ? null : logoUrl,
+        // Neutral until we have a detected colour; once detected, we use it.
+        brandColor: _detectedColor ?? _neutralPreview,
+      ),
     );
-
-    Navigator.of(context).pop(card);
   }
 
   @override
@@ -73,108 +166,168 @@ class _AddCardSheetState extends State<AddCardSheet> {
       padding: EdgeInsets.only(bottom: bottomInset),
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 44,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(999),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Drag handle
+                Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Add gift card',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancel'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
 
-              Form(
-                key: _formKey,
-                child: Column(
-                  children: [
-                    TextFormField(
-                      controller: _brandCtrl,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: 'Brand name',
-                        hintText: 'e.g. Amazon',
-                      ),
-                      validator: (v) {
-                        if (v == null || v.trim().isEmpty) return 'Enter a brand name';
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _numberCtrl,
-                      keyboardType: TextInputType.number,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: 'Card number',
-                        hintText: 'Digits only (we’ll format)',
-                      ),
-                      validator: (v) {
-                        final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
-                        if (digits.length < 4) return 'Enter at least 4 digits';
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _balanceCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: 'Balance (£)',
-                        hintText: 'e.g. 25.00',
-                      ),
-                      validator: (v) {
-                        final raw = (v ?? '').trim();
-                        final parsed = double.tryParse(raw);
-                        if (parsed == null) return 'Enter a valid number';
-                        if (parsed < 0) return 'Balance can’t be negative';
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _logoUrlCtrl,
-                      keyboardType: TextInputType.url,
-                      textInputAction: TextInputAction.done,
-                      decoration: const InputDecoration(
-                        labelText: 'Logo URL (optional)',
-                        hintText: 'https://...',
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: _submit,
-                        child: const Text('Add card'),
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 12),
+
+                const Text(
+                  'Add to Wallet',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                 ),
-              ),
-            ],
+
+                const SizedBox(height: 16),
+
+                // Live card preview (text updates immediately; colour animates only when detected)
+                AnimatedBuilder(
+                  animation: Listenable.merge([
+                    _brandCtrl,
+                    _numberCtrl,
+                    _balanceCtrl,
+                    _logoUrlCtrl,
+                  ]),
+                  builder: (_, __) {
+                    final target = _detectedColor ?? _neutralPreview;
+
+                    return TweenAnimationBuilder<Color?>(
+                      tween: ColorTween(end: target),
+                      duration: const Duration(milliseconds: 420),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, animatedColor, child) {
+                        final preview = _previewCard(animatedColor ?? _neutralPreview);
+
+                        return Transform.scale(
+                          scale: 0.92,
+                          child: Stack(
+                            children: [
+                              WalletCard(card: preview),
+                              if (_detectingColor)
+                                const Positioned(
+                                  right: 18,
+                                  top: 18,
+                                  child: SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+
+                const SizedBox(height: 20),
+
+                Form(
+                  key: _formKey,
+                  child: Column(
+                    children: [
+                      _Field(
+                        label: 'Brand',
+                        controller: _brandCtrl,
+                        textInputAction: TextInputAction.next,
+                        validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                      ),
+                      const SizedBox(height: 14),
+                      _Field(
+                        label: 'Card number',
+                        controller: _numberCtrl,
+                        keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.next,
+                        validator: (v) {
+                          final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
+                          if (digits.length < 4) return 'Enter at least 4 digits';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      _Field(
+                        label: 'Balance (£)',
+                        controller: _balanceCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        textInputAction: TextInputAction.next,
+                        validator: (v) {
+                          final parsed = double.tryParse((v ?? '').trim());
+                          if (parsed == null) return 'Invalid';
+                          if (parsed < 0) return 'Can’t be negative';
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      _Field(
+                        label: 'Logo URL (optional)',
+                        controller: _logoUrlCtrl,
+                        keyboardType: TextInputType.url,
+                        textInputAction: TextInputAction.done,
+                        validator: (v) {
+                          final url = (v ?? '').trim();
+                          if (url.isEmpty) return null;
+                          return _looksLikeHttpUrl(url) ? null : 'Invalid URL';
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 20),
+
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _submit,
+                    child: const Text('Add to Wallet'),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _Field extends StatelessWidget {
+  final String label;
+  final TextEditingController controller;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final String? Function(String?)? validator;
+
+  const _Field({
+    required this.label,
+    required this.controller,
+    this.keyboardType,
+    this.textInputAction,
+    this.validator,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: keyboardType,
+      textInputAction: textInputAction,
+      validator: validator,
+      decoration: InputDecoration(
+        labelText: label,
+        floatingLabelBehavior: FloatingLabelBehavior.always,
       ),
     );
   }
