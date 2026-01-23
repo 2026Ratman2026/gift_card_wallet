@@ -7,6 +7,7 @@ import '../widgets/flip_card.dart';
 import '../widgets/wallet_card.dart';
 import '../widgets/wallet_card_back.dart';
 import 'add_card_sheet.dart';
+import '../data/brand_store.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -61,6 +62,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     await LocalStore.saveCards(_cards);
+    await BrandStore.upsertFromCard(card);
 
     // Focus the newly added card.
     _stageKey.currentState?.focusCardNumber(card.cardNumber);
@@ -84,6 +86,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     await LocalStore.saveCards(_cards);
+    await BrandStore.upsertFromCard(updated);
 
     // Keep focus on the edited card after saving.
     _stageKey.currentState?.focusCardNumber(existing.cardNumber);

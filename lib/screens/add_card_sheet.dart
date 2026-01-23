@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:palette_generator/palette_generator.dart';
 
+import '../data/brand_store.dart';
 import '../models/gift_card.dart';
 import '../widgets/wallet_card.dart';
 
@@ -27,7 +28,6 @@ class _AddCardSheetState extends State<AddCardSheet> {
   final _balanceCtrl = TextEditingController();
   final _logoUrlCtrl = TextEditingController();
 
-  // Logo colour detection state
   static const Color _neutralPreview = Color(0xFF2C2C2E);
   Color? _detectedColor;
   bool _detectingColor = false;
@@ -35,11 +35,13 @@ class _AddCardSheetState extends State<AddCardSheet> {
   Timer? _logoDebounce;
   String _lastLogoUrl = '';
 
+  Map<String, BrandProfile> _brands = {};
+  bool _brandsLoaded = false;
+
   @override
   void initState() {
     super.initState();
 
-    // Prefill if editing
     final existing = widget.existingCard;
     if (existing != null) {
       _brandCtrl.text = existing.brandName;
@@ -50,7 +52,8 @@ class _AddCardSheetState extends State<AddCardSheet> {
       _lastLogoUrl = _logoUrlCtrl.text.trim();
     }
 
-    // Debounced colour detection as the logo URL changes
+    _loadBrands();
+
     _logoUrlCtrl.addListener(() {
       final url = _logoUrlCtrl.text.trim();
 
@@ -58,6 +61,15 @@ class _AddCardSheetState extends State<AddCardSheet> {
       _logoDebounce = Timer(const Duration(milliseconds: 450), () {
         _maybeDetectLogoColor(url);
       });
+    });
+  }
+
+  Future<void> _loadBrands() async {
+    final brands = await BrandStore.loadAll();
+    if (!mounted) return;
+    setState(() {
+      _brands = brands;
+      _brandsLoaded = true;
     });
   }
 
@@ -88,21 +100,17 @@ class _AddCardSheetState extends State<AddCardSheet> {
   }
 
   Future<void> _maybeDetectLogoColor(String url) async {
-    // If cleared, reset to neutral
     if (url.isEmpty) {
       if (!mounted) return;
       setState(() {
-        _detectedColor = widget.existingCard?.brandColor; // keep existing in edit mode
+        _detectedColor = widget.existingCard?.brandColor;
         _detectingColor = false;
         _lastLogoUrl = '';
       });
       return;
     }
 
-    // Avoid re-detecting same URL
     if (url == _lastLogoUrl) return;
-
-    // Basic sanity check
     if (!_looksLikeHttpUrl(url)) return;
 
     if (!mounted) return;
@@ -113,7 +121,6 @@ class _AddCardSheetState extends State<AddCardSheet> {
 
     try {
       final provider = NetworkImage(url);
-
       final palette = await PaletteGenerator.fromImageProvider(
         provider,
         maximumColorCount: 16,
@@ -150,7 +157,6 @@ class _AddCardSheetState extends State<AddCardSheet> {
       cardNumber: numberRaw.isEmpty ? '•••• •••• •••• ••••' : _normalizedNumber(numberRaw),
       balance: double.tryParse(balanceRaw) ?? 0,
       logoUrl: logoUrl.isEmpty ? null : logoUrl,
-      // Preview stays neutral until a logo colour is detected (or existing colour in edit mode)
       brandColor: color,
     );
   }
@@ -163,18 +169,35 @@ class _AddCardSheetState extends State<AddCardSheet> {
     final balance = double.parse(_balanceCtrl.text.trim());
     final logoUrl = _logoUrlCtrl.text.trim();
 
-    // IMPORTANT: cardNumber is your "ID" in MVP, so in edit mode we keep it locked (readOnly).
-    // We still use whatever is in the controller (it will match the original).
     Navigator.of(context).pop(
       GiftCard(
+        id: widget.existingCard?.id, // keep stable id if editing
         brandName: brand,
         cardNumber: number,
         balance: balance,
         logoUrl: logoUrl.isEmpty ? null : logoUrl,
-        // Save detected colour if available; otherwise keep neutral (or existing colour when editing).
         brandColor: _detectedColor ?? widget.existingCard?.brandColor ?? _neutralPreview,
       ),
     );
+  }
+
+  void _onBrandSelected(String brand) {
+    final profile = _brands[brand.trim()];
+    setState(() {
+      _brandCtrl.text = brand;
+      if (profile != null) {
+        // Always overwrite with most recent saved brand settings (predictable)
+        _logoUrlCtrl.text = profile.logoUrl;
+        _detectedColor = profile.brandColor ?? _detectedColor;
+        _lastLogoUrl = profile.logoUrl.trim();
+      }
+    });
+
+    // If we have a logo url, ensure detection runs (in case color was not stored)
+    final url = _logoUrlCtrl.text.trim();
+    if (url.isNotEmpty) {
+      _maybeDetectLogoColor(url);
+    }
   }
 
   @override
@@ -192,7 +215,6 @@ class _AddCardSheetState extends State<AddCardSheet> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Drag handle
                 Container(
                   width: 44,
                   height: 5,
@@ -201,17 +223,13 @@ class _AddCardSheetState extends State<AddCardSheet> {
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-
                 const SizedBox(height: 12),
-
                 Text(
                   isEdit ? 'Edit card' : 'Add to Wallet',
                   style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
                 ),
-
                 const SizedBox(height: 16),
 
-                // Live card preview (text updates immediately; colour animates only when detected)
                 AnimatedBuilder(
                   animation: Listenable.merge([
                     _brandCtrl,
@@ -220,7 +238,6 @@ class _AddCardSheetState extends State<AddCardSheet> {
                     _logoUrlCtrl,
                   ]),
                   builder: (_, __) {
-                    // Keep neutral while typing; only change when detected (or existing colour in edit mode)
                     final target =
                         _detectedColor ?? (isEdit ? (widget.existingCard?.brandColor ?? _neutralPreview) : _neutralPreview);
 
@@ -260,19 +277,20 @@ class _AddCardSheetState extends State<AddCardSheet> {
                   key: _formKey,
                   child: Column(
                     children: [
-                      _Field(
-                        label: 'Brand',
+                      _BrandAutocompleteField(
                         controller: _brandCtrl,
-                        textInputAction: TextInputAction.next,
-                        validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                        enabled: _brandsLoaded,
+                        brands: _brands.keys.toList()..sort(),
+                        onSelected: _onBrandSelected,
                       ),
                       const SizedBox(height: 14),
+
                       _Field(
                         label: 'Card number',
                         controller: _numberCtrl,
                         keyboardType: TextInputType.number,
                         textInputAction: TextInputAction.next,
-                        readOnly: isEdit, // lock ID in edit mode
+                        readOnly: isEdit,
                         validator: (v) {
                           final digits = (v ?? '').replaceAll(RegExp(r'\D'), '');
                           if (digits.length < 4) return 'Enter at least 4 digits';
@@ -280,6 +298,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
                         },
                       ),
                       const SizedBox(height: 14),
+
                       _Field(
                         label: 'Balance (£)',
                         controller: _balanceCtrl,
@@ -293,6 +312,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
                         },
                       ),
                       const SizedBox(height: 14),
+
                       _Field(
                         label: 'Logo URL (optional)',
                         controller: _logoUrlCtrl,
@@ -322,6 +342,83 @@ class _AddCardSheetState extends State<AddCardSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _BrandAutocompleteField extends StatelessWidget {
+  final TextEditingController controller;
+  final List<String> brands;
+  final ValueChanged<String> onSelected;
+  final bool enabled;
+
+  const _BrandAutocompleteField({
+    required this.controller,
+    required this.brands,
+    required this.onSelected,
+    required this.enabled,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Autocomplete<String>(
+      optionsBuilder: (TextEditingValue v) {
+        final q = v.text.trim().toLowerCase();
+        if (q.isEmpty) return const Iterable<String>.empty();
+        return brands.where((b) => b.toLowerCase().contains(q)).take(8);
+      },
+      onSelected: onSelected,
+
+      // ✅ Rounded dropdown menu
+      optionsViewBuilder: (context, onOptionSelected, options) {
+        return Align(
+          alignment: Alignment.topLeft,
+          child: Material(
+            elevation: 6,
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(14),
+            clipBehavior: Clip.antiAlias,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                shrinkWrap: true,
+                itemCount: options.length,
+                itemBuilder: (context, index) {
+                  final option = options.elementAt(index);
+                  return InkWell(
+                    onTap: () => onOptionSelected(option),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      child: Text(option, style: const TextStyle(fontSize: 16)),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+      },
+
+      fieldViewBuilder: (context, textCtrl, focusNode, onFieldSubmitted) {
+        // Keep Autocomplete’s controller in sync with our external controller
+        textCtrl.value = controller.value;
+        textCtrl.addListener(() {
+          controller.value = textCtrl.value;
+        });
+
+        return TextFormField(
+          controller: textCtrl,
+          focusNode: focusNode,
+          textInputAction: TextInputAction.next,
+          decoration: InputDecoration(
+            labelText: 'Brand',
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            suffixIcon: enabled ? const Icon(Icons.arrow_drop_down) : const SizedBox.shrink(),
+          ),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+        );
+      },
     );
   }
 }
