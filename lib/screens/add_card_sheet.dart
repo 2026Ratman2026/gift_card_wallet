@@ -181,24 +181,23 @@ class _AddCardSheetState extends State<AddCardSheet> {
     );
   }
 
-  void _onBrandSelected(String brand) {
-    final profile = _brands[brand.trim()];
-    setState(() {
-      _brandCtrl.text = brand;
-      if (profile != null) {
-        // Always overwrite with most recent saved brand settings (predictable)
-        _logoUrlCtrl.text = profile.logoUrl;
-        _detectedColor = profile.brandColor ?? _detectedColor;
-        _lastLogoUrl = profile.logoUrl.trim();
-      }
-    });
+ void _onBrandSelected(String brand) {
+  final profile = BrandStore.findByDisplayName(_brands, brand);
 
-    // If we have a logo url, ensure detection runs (in case color was not stored)
-    final url = _logoUrlCtrl.text.trim();
-    if (url.isNotEmpty) {
-      _maybeDetectLogoColor(url);
+  setState(() {
+    _brandCtrl.text = brand;
+    if (profile != null) {
+      _logoUrlCtrl.text = profile.logoUrl;
+      _detectedColor = profile.brandColor ?? _detectedColor;
+      _lastLogoUrl = profile.logoUrl.trim();
     }
+  });
+
+  final url = _logoUrlCtrl.text.trim();
+  if (url.isNotEmpty) {
+    _maybeDetectLogoColor(url);
   }
+}
 
   @override
   Widget build(BuildContext context) {
@@ -280,7 +279,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
                       _BrandAutocompleteField(
                         controller: _brandCtrl,
                         enabled: _brandsLoaded,
-                        brands: _brands.keys.toList()..sort(),
+                        brands: _brands.values.map((b) => b.displayName).toList()..sort(),
                         onSelected: _onBrandSelected,
                       ),
                       const SizedBox(height: 14),

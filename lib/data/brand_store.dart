@@ -1,24 +1,30 @@
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/gift_card.dart';
 
 class BrandProfile {
+  final String displayName; // what the user sees
   final String logoUrl;
-  final int? brandColorArgb; // stored as int (Color value)
+  final int? brandColorArgb; // stored as int (ARGB)
 
   const BrandProfile({
+    required this.displayName,
     required this.logoUrl,
     this.brandColorArgb,
   });
 
   Map<String, dynamic> toJson() => {
+        'displayName': displayName,
         'logoUrl': logoUrl,
         'brandColorArgb': brandColorArgb,
       };
 
-  static BrandProfile fromJson(Map<String, dynamic> json) {
+  static BrandProfile fromJson(Map<String, dynamic> json, {required String fallbackDisplayName}) {
     return BrandProfile(
+      displayName: (json['displayName'] as String?)?.trim().isNotEmpty == true
+          ? (json['displayName'] as String).trim()
+          : fallbackDisplayName,
       logoUrl: (json['logoUrl'] as String?) ?? '',
       brandColorArgb: json['brandColorArgb'] as int?,
     );
@@ -28,20 +34,70 @@ class BrandProfile {
 }
 
 class BrandStore {
-  static const _brandsKey = 'brands_v1';
+  static const _brandsKey = 'brands_v2';
 
-  static String _norm(String s) => s.trim();
+  /// Canonical key used for identity (never shown to user)
+  static String _key(String s) =>
+      s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+    static String _normalizeDisplayName(String input) {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) return trimmed;
+
+    // If user typed all lowercase, title-case it
+    final isAllLower = trimmed == trimmed.toLowerCase();
+    if (!isAllLower) return trimmed;
+
+    return trimmed
+        .split(' ')
+        .map((w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1))
+        .join(' ');
+  }
 
   static Future<Map<String, BrandProfile>> loadAll() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_brandsKey);
-    if (raw == null || raw.isEmpty) return {};
 
+    // Migration: support older key if present
+    final rawV2 = prefs.getString(_brandsKey);
+    if (rawV2 != null && rawV2.isNotEmpty) {
+      return _decode(rawV2);
+    }
+
+    final rawV1 = prefs.getString('brands_v1');
+    if (rawV1 != null && rawV1.isNotEmpty) {
+      final decoded = _decode(rawV1);
+
+      // Save migrated copy into v2 (non-destructive, future-proof)
+      await saveAll(decoded);
+
+      // (Optional) keep v1 around; we won't delete it to be safe
+      return decoded;
+    }
+
+    return {};
+  }
+
+  static Map<String, BrandProfile> _decode(String raw) {
     try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      return decoded.map((k, v) {
-        return MapEntry(_norm(k), BrandProfile.fromJson((v as Map).cast<String, dynamic>()));
+      final result = <String, BrandProfile>{};
+
+      decoded.forEach((storedKey, value) {
+        final map = (value as Map).cast<String, dynamic>();
+
+        // Backwards compatible:
+        // - v1 had no displayName (storedKey was usually "Amazon")
+        // - v2 has displayName
+        final displayName = (map['displayName'] as String?) ?? storedKey;
+        final k = _key(displayName);
+
+        result[k] = BrandProfile.fromJson(
+          map,
+          fallbackDisplayName: displayName.trim(),
+        );
       });
+
+      return result;
     } catch (_) {
       return {};
     }
@@ -61,15 +117,21 @@ class BrandStore {
     required String? logoUrl,
     required Color? brandColor,
   }) async {
-    final name = _norm(brandName);
+    final displayName = _normalizeDisplayName(brandName);
+    if (displayName.isEmpty) return;
+
+    final key = _key(displayName);
     final url = (logoUrl ?? '').trim();
-    if (name.isEmpty || url.isEmpty) return;
+    if (url.isEmpty) return; // we only store a brand once we have a logo url
 
     final brands = await loadAll();
-    brands[name] = BrandProfile(
+
+    brands[key] = BrandProfile(
+      displayName: displayName,
       logoUrl: url,
       brandColorArgb: brandColor?.toARGB32(),
     );
+
     await saveAll(brands);
   }
 
@@ -79,5 +141,11 @@ class BrandStore {
       logoUrl: card.logoUrl,
       brandColor: card.brandColor,
     );
+  }
+
+  /// Helper: given what user selected, find the stored profile (case-insensitive, space-normalized)
+  static BrandProfile? findByDisplayName(Map<String, BrandProfile> brands, String displayName) {
+    final key = _key(displayName);
+    return brands[key];
   }
 }
