@@ -298,7 +298,7 @@ class _AddCardSheetState extends State<AddCardSheet> {
                       _Field(
                         label: 'Card number',
                         controller: _numberCtrl,
-                        keyboardType: TextInputType.number,
+                        keyboardType: TextInputType.text,
                         textInputAction: TextInputAction.next,
                         readOnly: isEdit,
                         validator: (v) {
